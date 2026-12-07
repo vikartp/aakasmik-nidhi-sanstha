@@ -423,6 +423,12 @@ const toolHandlers: Record<string, ToolHandler> = {
                 repaidAmount: r.repaidAmount || 0,
                 status: r.status,
                 description: r.description || "",
+                repayments: (r.repayments || []).map((rep) => ({
+                    amount: rep.amount,
+                    date: rep.date,
+                    note: rep.note || "",
+                    recordedBy: rep.recordedBy,
+                })),
             })),
         });
     },
@@ -452,6 +458,12 @@ const toolHandlers: Record<string, ToolHandler> = {
                 repaidAmount: r.repaidAmount || 0,
                 status: r.status,
                 description: r.description || "",
+                repayments: (r.repayments || []).map((rep) => ({
+                    amount: rep.amount,
+                    date: rep.date,
+                    note: rep.note || "",
+                    recordedBy: rep.recordedBy,
+                })),
             })),
         });
     },

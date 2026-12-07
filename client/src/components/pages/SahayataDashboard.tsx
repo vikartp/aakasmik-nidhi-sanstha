@@ -25,7 +25,9 @@ import {
   Trash2,
   FileText,
   ImageIcon,
+  History,
 } from 'lucide-react';
+import SahayataRepaymentsDialog from './SahayataRepaymentsDialog';
 import { cn } from '@/lib/utils';
 import {
   Command,
@@ -82,6 +84,7 @@ export default function SahayataDashboard() {
   const [proofUploading, setProofUploading] = useState(false);
   const [proofDeleting, setProofDeleting] = useState(false);
   const [pendingProofFile, setPendingProofFile] = useState<File | null>(null);
+  const [repaymentsModalOpen, setRepaymentsModalOpen] = useState(false);
   const proofInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -114,11 +117,28 @@ export default function SahayataDashboard() {
     }));
   };
 
+  const syncEditingRecord = (updated: Sahayata) => {
+    if (editingRecord?._id === updated._id) {
+      setEditingRecord(updated);
+      setFormData(prev => ({
+        ...prev,
+        repaymentDate: updated.repaymentDate
+          ? new Date(updated.repaymentDate).toISOString().split('T')[0]
+          : '',
+        repaidAmount: (updated.repaidAmount || 0).toString(),
+        status: updated.status,
+      }));
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
       if (editingRecord) {
+        const hasRepaymentHistory = Boolean(
+          editingRecord.repayments && editingRecord.repayments.length > 0
+        );
         // Update existing record
         await updateSahayata(editingRecord._id, {
           memberId: formData.memberId,
@@ -127,10 +147,14 @@ export default function SahayataDashboard() {
           givenDate: formData.givenDate,
           description: formData.description,
           repaymentDate: formData.repaymentDate || undefined,
-          repaidAmount: formData.repaidAmount
-            ? parseFloat(formData.repaidAmount)
-            : 0,
-          status: formData.status,
+          ...(hasRepaymentHistory
+            ? {}
+            : {
+                repaidAmount: formData.repaidAmount
+                  ? parseFloat(formData.repaidAmount)
+                  : 0,
+                status: formData.status,
+              }),
         });
         toast.success('सहायता रिकॉर्ड अपडेट किया गया');
       } else {
@@ -383,23 +407,45 @@ export default function SahayataDashboard() {
             />
           </div>
 
-          {/* Repaid Amount — only in edit mode */}
+          {/* Repaid Amount & Installments — only in edit mode */}
           {editingRecord && (
             <>
               <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
                 <label className="font-semibold text-emerald-700 dark:text-emerald-300 sm:w-32 text-sm">
                   वापस राशि (₹):
                 </label>
-                <input
-                  type="number"
-                  name="repaidAmount"
-                  value={formData.repaidAmount}
-                  onChange={handleInputChange}
-                  min={0}
-                  step="any"
-                  className="flex-1 px-3 sm:px-4 py-2 border border-emerald-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white dark:bg-zinc-800 dark:text-white"
-                  placeholder="वापस की गई राशि"
-                />
+                <div className="flex-1 flex flex-col gap-1.5">
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="number"
+                      name="repaidAmount"
+                      value={formData.repaidAmount}
+                      onChange={handleInputChange}
+                      min={0}
+                      step="any"
+                      disabled={Boolean(editingRecord.repayments?.length)}
+                      className="flex-1 px-3 sm:px-4 py-2 border border-emerald-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white dark:bg-zinc-800 dark:text-white disabled:opacity-60"
+                      placeholder="वापस की गई राशि"
+                    />
+                    <Button
+                      type="button"
+                      onClick={() => setRepaymentsModalOpen(true)}
+                      className="px-3 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-colors shrink-0"
+                    >
+                      <History className="w-4 h-4 mr-1.5" />
+                      किश्तें जोड़ें / देखें (
+                      {editingRecord.repayments?.length ||
+                        ((editingRecord.repaidAmount || 0) > 0 ? 1 : 0)}
+                      )
+                    </Button>
+                  </div>
+                  {Boolean(editingRecord.repayments?.length) && (
+                    <span className="text-xs text-gray-500 dark:text-gray-400">
+                      यह राशि किश्तों के योग से स्वतः अपडेट होती है — किश्त
+                      जोड़ने या हटाने के लिए "किश्तें जोड़ें / देखें" बटन दबाएं।
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
                 <label className="font-semibold text-emerald-700 dark:text-emerald-300 sm:w-32 text-sm">
@@ -408,6 +454,7 @@ export default function SahayataDashboard() {
                 <Select
                   value={formData.status}
                   onValueChange={handleStatusChange}
+                  disabled={Boolean(editingRecord.repayments?.length)}
                 >
                   <SelectTrigger className="flex-1">
                     <SelectValue placeholder="स्थिति चुनें..." />
@@ -590,9 +637,21 @@ export default function SahayataDashboard() {
           showActions={true}
           onEdit={handleEdit}
           onDelete={handleDelete}
+          onRecordUpdated={syncEditingRecord}
           refreshKey={refreshKey}
         />
       </div>
+
+      <SahayataRepaymentsDialog
+        record={editingRecord}
+        open={repaymentsModalOpen}
+        onOpenChange={setRepaymentsModalOpen}
+        canManage={true}
+        onRecordUpdated={updated => {
+          syncEditingRecord(updated);
+          setRefreshKey(prev => prev + 1);
+        }}
+      />
     </>
   );
 }

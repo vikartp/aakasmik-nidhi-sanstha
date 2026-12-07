@@ -11,6 +11,28 @@ const upload = multer({
 
 const router = Router();
 
+function computeSahayataStatus(
+    totalAmount: number,
+    repaidAmount: number
+): 'pending' | 'partial' | 'repaid' {
+    if (repaidAmount <= 0) return 'pending';
+    if (repaidAmount >= totalAmount) return 'repaid';
+    return 'partial';
+}
+
+function sumRepayments(repayments: { amount: number }[]): number {
+    const raw = repayments.reduce((sum, item) => sum + item.amount, 0);
+    return Math.round(raw * 100) / 100;
+}
+
+function getLatestRepaymentDate(repayments: { date: Date }[]): Date | undefined {
+    if (repayments.length === 0) return undefined;
+    return repayments.reduce(
+        (latest, item) => (new Date(item.date) > latest ? new Date(item.date) : latest),
+        new Date(repayments[0].date)
+    );
+}
+
 // Create a new sahayata record
 router.post("/", async (req: Request, res: Response) => {
     try {
@@ -65,29 +87,170 @@ router.put("/:id", async (req: Request, res: Response) => {
         const { memberId, memberName, amount, givenDate, description, repaymentDate, repaidAmount, status } = req.body;
         const updatedBy = req.user?.name || "unknown";
 
-        const updateData: Record<string, unknown> = { updatedBy };
-        if (memberId) updateData.memberId = memberId;
-        if (memberName) updateData.memberName = memberName;
-        if (amount !== undefined) updateData.amount = amount;
-        if (givenDate) updateData.givenDate = new Date(givenDate);
-        if (description !== undefined) updateData.description = description;
-        if (repaymentDate) updateData.repaymentDate = new Date(repaymentDate);
-        if (repaidAmount !== undefined) updateData.repaidAmount = repaidAmount;
-        if (status) updateData.status = status;
-
-        const updatedSahayata = await sahayataModel.findByIdAndUpdate(
-            id,
-            updateData,
-            { new: true, runValidators: true }
-        );
-        if (!updatedSahayata) {
+        const existingSahayata = await sahayataModel.findById(id);
+        if (!existingSahayata) {
             res.status(404).json({ error: "Sahayata record not found" });
             return;
         }
+
+        const hasRepaymentHistory =
+            Array.isArray(existingSahayata.repayments) &&
+            existingSahayata.repayments.length > 0;
+
+        if (memberId) existingSahayata.memberId = memberId;
+        if (memberName) existingSahayata.memberName = memberName;
+        if (amount !== undefined) existingSahayata.amount = amount;
+        if (givenDate) existingSahayata.givenDate = new Date(givenDate);
+        if (description !== undefined) existingSahayata.description = description;
+        if (repaymentDate) existingSahayata.repaymentDate = new Date(repaymentDate);
+        existingSahayata.updatedBy = updatedBy;
+
+        if (hasRepaymentHistory) {
+            // Keep repaidAmount synced with installment history and derive status automatically
+            const totalRepaid = sumRepayments(existingSahayata.repayments!);
+            existingSahayata.repaidAmount = totalRepaid;
+            existingSahayata.status = computeSahayataStatus(
+                existingSahayata.amount,
+                totalRepaid
+            );
+        } else {
+            if (repaidAmount !== undefined) existingSahayata.repaidAmount = repaidAmount;
+            if (status) existingSahayata.status = status;
+        }
+
+        const updatedSahayata = await existingSahayata.save();
         res.status(200).json(updatedSahayata);
         return;
     } catch (error) {
         res.status(500).json({ error: "Failed to update sahayata record", details: error });
+        return;
+    }
+});
+
+// Add a partial/full repayment installment to a sahayata record
+router.post("/:id/repayments", async (req: Request, res: Response) => {
+    try {
+        if (req.user?.role !== 'admin' && req.user?.role !== 'superadmin') {
+            res.status(403).json({ error: "Forbidden: Only admins can record repayments" });
+            return;
+        }
+
+        const { id } = req.params;
+        const { amount, date, note } = req.body;
+        const parsedAmount = typeof amount === 'number' ? amount : Number(amount);
+
+        if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !date) {
+            res.status(400).json({ error: "Valid positive repayment amount and date are required." });
+            return;
+        }
+
+        const parsedDate = new Date(date);
+        if (Number.isNaN(parsedDate.getTime())) {
+            res.status(400).json({ error: "Invalid repayment date." });
+            return;
+        }
+
+        const sahayata = await sahayataModel.findById(id);
+        if (!sahayata) {
+            res.status(404).json({ error: "Sahayata record not found" });
+            return;
+        }
+
+        const currentRepaid = sahayata.repaidAmount || 0;
+        const remaining = Math.max(0, sahayata.amount - currentRepaid);
+
+        // Allow small floating-point tolerance (0.01) while preventing overpayment
+        if (parsedAmount > remaining + 0.01) {
+            res.status(400).json({
+                error: `Repayment amount (₹${parsedAmount}) exceeds remaining balance (₹${remaining}).`,
+            });
+            return;
+        }
+
+        const recordedBy = req.user?.name || "unknown";
+        if (!sahayata.repayments) {
+            sahayata.repayments = [];
+        }
+
+        // Backward compatibility: materialize any legacy repaidAmount before adding new installment
+        if (sahayata.repayments.length === 0 && currentRepaid > 0) {
+            const legacyDate =
+                sahayata.repaymentDate ||
+                (sahayata as unknown as { updatedAt?: Date }).updatedAt ||
+                sahayata.givenDate;
+            sahayata.repayments.push({
+                amount: currentRepaid,
+                date: new Date(legacyDate),
+                note: "पूर्व में दर्ज भुगतान",
+                recordedBy: sahayata.updatedBy || recordedBy,
+            });
+        }
+
+        sahayata.repayments.push({
+            amount: parsedAmount,
+            date: parsedDate,
+            note: typeof note === 'string' ? note.trim() : "",
+            recordedBy,
+        });
+
+        const newTotalRepaid = sumRepayments(sahayata.repayments);
+        sahayata.repaidAmount = newTotalRepaid;
+        sahayata.status = computeSahayataStatus(sahayata.amount, newTotalRepaid);
+        sahayata.updatedBy = recordedBy;
+
+        // Update repaymentDate when fully repaid or if no repaymentDate was set yet
+        if (sahayata.status === 'repaid' || !sahayata.repaymentDate) {
+            sahayata.repaymentDate = getLatestRepaymentDate(sahayata.repayments) || parsedDate;
+        }
+
+        await sahayata.save();
+        res.status(200).json(sahayata);
+        return;
+    } catch (error) {
+        res.status(500).json({ error: "Failed to record repayment", details: error });
+        return;
+    }
+});
+
+// Delete a specific repayment installment from a sahayata record
+router.delete("/:id/repayments/:repaymentId", async (req: Request, res: Response) => {
+    try {
+        if (req.user?.role !== 'admin' && req.user?.role !== 'superadmin') {
+            res.status(403).json({ error: "Forbidden: Only admins can delete repayments" });
+            return;
+        }
+
+        const { id, repaymentId } = req.params;
+        const sahayata = await sahayataModel.findById(id);
+        if (!sahayata) {
+            res.status(404).json({ error: "Sahayata record not found" });
+            return;
+        }
+
+        const existingIndex = (sahayata.repayments || []).findIndex(
+            (item) => item._id?.toString() === repaymentId
+        );
+        if (existingIndex === -1) {
+            res.status(404).json({ error: "Repayment entry not found" });
+            return;
+        }
+
+        sahayata.repayments!.splice(existingIndex, 1);
+
+        const newTotalRepaid = sumRepayments(sahayata.repayments!);
+        sahayata.repaidAmount = newTotalRepaid;
+        sahayata.status = computeSahayataStatus(sahayata.amount, newTotalRepaid);
+        sahayata.updatedBy = req.user?.name || "unknown";
+
+        if (sahayata.repayments!.length > 0 && sahayata.status === 'repaid') {
+            sahayata.repaymentDate = getLatestRepaymentDate(sahayata.repayments!);
+        }
+
+        await sahayata.save();
+        res.status(200).json(sahayata);
+        return;
+    } catch (error) {
+        res.status(500).json({ error: "Failed to delete repayment", details: error });
         return;
     }
 });

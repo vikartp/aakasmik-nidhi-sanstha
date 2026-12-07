@@ -1,5 +1,14 @@
 import mongoose, { Document, Schema } from "mongoose";
 
+export interface IRepaymentItem {
+    _id?: mongoose.Types.ObjectId;
+    amount: number;
+    date: Date;
+    note?: string;
+    recordedBy: string;
+    createdAt?: Date;
+}
+
 export interface ISahayata extends Document {
     memberId: mongoose.Types.ObjectId;
     memberName: string;
@@ -8,12 +17,39 @@ export interface ISahayata extends Document {
     description?: string;
     repaymentDate?: Date;
     repaidAmount?: number;
+    repayments?: IRepaymentItem[];
     status: 'pending' | 'partial' | 'repaid';
     proofUrl?: string;
     proofPublicId?: string;
     proofType?: 'pdf' | 'image';
     updatedBy: string;
 }
+
+const repaymentItemSchema = new Schema<IRepaymentItem>(
+    {
+        amount: {
+            type: Number,
+            required: true,
+            min: 0.01,
+        },
+        date: {
+            type: Date,
+            required: true,
+        },
+        note: {
+            type: String,
+            required: false,
+            default: "",
+        },
+        recordedBy: {
+            type: String,
+            required: true,
+        },
+    },
+    {
+        timestamps: { createdAt: true, updatedAt: false },
+    }
+);
 
 const sahayataSchema: Schema<ISahayata> = new Schema(
     {
@@ -46,6 +82,10 @@ const sahayataSchema: Schema<ISahayata> = new Schema(
             type: Number,
             required: false,
             default: 0,
+        },
+        repayments: {
+            type: [repaymentItemSchema],
+            default: [],
         },
         status: {
             type: String,

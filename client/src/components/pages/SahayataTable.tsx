@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { getSahayataRecords, type Sahayata } from '@/services/sahayata';
+import {
+  getSahayataRecords,
+  sahayataStatusConfig as statusConfig,
+  formatSahayataDate as formatDate,
+  type Sahayata,
+} from '@/services/sahayata';
 import {
   Table,
   TableBody,
@@ -17,41 +22,29 @@ import {
 import { toast } from 'react-toastify';
 import { getTotal } from '@/services/contribution';
 import { Button } from '../ui/button';
-import { HandHeart, Eye, X, FileText, ImageIcon } from 'lucide-react';
+import {
+  HandHeart,
+  Eye,
+  X,
+  FileText,
+  ImageIcon,
+  History,
+  IndianRupee,
+} from 'lucide-react';
+import SahayataRepaymentsDialog from './SahayataRepaymentsDialog';
 
 interface SahayataTableProps {
   showActions?: boolean;
   onEdit?: (record: Sahayata) => void;
   onDelete?: (id: string) => void;
+  onRecordUpdated?: (updated: Sahayata) => void;
   refreshKey?: number;
 }
 
-const statusConfig = {
-  pending: {
-    label: 'लंबित (Pending)',
-    className:
-      'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/60 dark:text-yellow-200 border-yellow-300 dark:border-yellow-700',
-  },
-  partial: {
-    label: 'आंशिक (Partial)',
-    className:
-      'bg-orange-100 text-orange-800 dark:bg-orange-900/60 dark:text-orange-200 border-orange-300 dark:border-orange-700',
-  },
-  repaid: {
-    label: 'चुकता (Repaid)',
-    className:
-      'bg-green-100 text-green-800 dark:bg-green-900/60 dark:text-green-200 border-green-300 dark:border-green-700',
-  },
-};
-
-function formatDate(dateStr?: string): string {
-  if (!dateStr) return '—';
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('hi-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+function getRepaymentCount(record: Sahayata): number {
+  const count = record.repayments?.length || 0;
+  if (count > 0) return count;
+  return (record.repaidAmount || 0) > 0 ? 1 : 0;
 }
 
 // Proof viewer modal component
@@ -122,6 +115,7 @@ export default function SahayataTable({
   showActions = false,
   onEdit,
   onDelete,
+  onRecordUpdated,
   refreshKey,
 }: SahayataTableProps) {
   const [records, setRecords] = useState<Sahayata[]>([]);
@@ -132,6 +126,15 @@ export default function SahayataTable({
     type: 'pdf' | 'image';
     name: string;
   } | null>(null);
+  const [repaymentsRecord, setRepaymentsRecord] = useState<Sahayata | null>(
+    null
+  );
+
+  const handleRepaymentsUpdated = (updated: Sahayata) => {
+    setRecords(prev => prev.map(r => (r._id === updated._id ? updated : r)));
+    setRepaymentsRecord(updated);
+    onRecordUpdated?.(updated);
+  };
 
   useEffect(() => {
     fetchRecords();
@@ -253,7 +256,23 @@ export default function SahayataTable({
                     {formatDate(record.repaymentDate)}
                   </TableCell>
                   <TableCell className="whitespace-normal break-words">
-                    ₹{(record.repaidAmount || 0).toLocaleString('en-IN')}
+                    <div className="flex flex-col items-start gap-1">
+                      <span>
+                        ₹{(record.repaidAmount || 0).toLocaleString('en-IN')}
+                      </span>
+                      {(getRepaymentCount(record) > 0 || showActions) && (
+                        <button
+                          type="button"
+                          onClick={() => setRepaymentsRecord(record)}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:underline"
+                        >
+                          <History className="w-3 h-3" />
+                          {getRepaymentCount(record) > 0
+                            ? `किश्तें (${getRepaymentCount(record)})`
+                            : '+ किश्त जोड़ें'}
+                        </button>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell className="whitespace-normal break-words">
                     <span
@@ -282,18 +301,27 @@ export default function SahayataTable({
                   </TableCell>
                   {showActions && onEdit && onDelete && (
                     <TableCell className="whitespace-normal break-words">
-                      <Button
-                        onClick={() => onEdit(record)}
-                        className="px-3 py-1 mr-2 mb-2 rounded bg-yellow-400 hover:bg-yellow-500 text-white font-semibold transition-colors"
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        onClick={() => onDelete(record._id)}
-                        className="px-3 py-1 rounded bg-red-500 hover:bg-red-600 text-white font-semibold transition-colors"
-                      >
-                        Delete
-                      </Button>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button
+                          onClick={() => setRepaymentsRecord(record)}
+                          className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition-colors"
+                        >
+                          <IndianRupee className="w-3.5 h-3.5 mr-1" />
+                          किश्तें
+                        </Button>
+                        <Button
+                          onClick={() => onEdit(record)}
+                          className="px-3 py-1 rounded bg-yellow-400 hover:bg-yellow-500 text-white font-semibold text-xs transition-colors"
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          onClick={() => onDelete(record._id)}
+                          className="px-3 py-1 rounded bg-red-500 hover:bg-red-600 text-white font-semibold text-xs transition-colors"
+                        >
+                          Delete
+                        </Button>
+                      </div>
                     </TableCell>
                   )}
                 </TableRow>
@@ -359,6 +387,14 @@ export default function SahayataTable({
                       <p className="font-medium">
                         ₹{(record.repaidAmount || 0).toLocaleString('en-IN')}
                       </p>
+                      {record.amount > (record.repaidAmount || 0) && (
+                        <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                          शेष: ₹
+                          {(
+                            record.amount - (record.repaidAmount || 0)
+                          ).toLocaleString('en-IN')}
+                        </p>
+                      )}
                     </div>
                     <div>
                       <span className="text-gray-500 dark:text-gray-400 text-xs">
@@ -389,6 +425,23 @@ export default function SahayataTable({
                             <ImageIcon className="w-4 h-4 mr-2" />
                           )}
                           📄 प्रमाण देखें
+                        </Button>
+                      </div>
+                    )}
+                    {/* Repayments History / Add Installment Button */}
+                    {(showActions || getRepaymentCount(record) > 0) && (
+                      <div className="col-span-2 mt-1">
+                        <Button
+                          type="button"
+                          onClick={() => setRepaymentsRecord(record)}
+                          className="w-full px-3 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-colors"
+                        >
+                          <History className="w-4 h-4 mr-2" />
+                          {showActions
+                            ? record.status === 'repaid'
+                              ? `भुगतान इतिहास देखें (${getRepaymentCount(record)})`
+                              : `किश्त जोड़ें / इतिहास (${getRepaymentCount(record)})`
+                            : `भुगतान विवरण देखें (${getRepaymentCount(record)})`}
                         </Button>
                       </div>
                     )}
@@ -445,6 +498,17 @@ export default function SahayataTable({
           onClose={() => setViewingProof(null)}
         />
       )}
+
+      {/* Repayments History & Partial Repayment Dialog */}
+      <SahayataRepaymentsDialog
+        record={repaymentsRecord}
+        open={Boolean(repaymentsRecord)}
+        onOpenChange={open => {
+          if (!open) setRepaymentsRecord(null);
+        }}
+        canManage={showActions}
+        onRecordUpdated={handleRepaymentsUpdated}
+      />
     </div>
   );
 }
